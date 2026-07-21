@@ -50,21 +50,21 @@ export class UsersService {
   }
 
   async findByEmailWithPassword(email: string): Promise<User | null> {
-  const normalizedEmail = email.trim().toLowerCase();
+    const normalizedEmail = email.trim().toLowerCase();
     return await this.userRepository.findOne({
       where: {
-        email: normalizedEmail
+        email: normalizedEmail,
       },
-        select: {
-          id: true,
-          firstName: true,
-          lastName: true,
-          email: true,
-          passwordHash: true,
-          createdAt: true,
-          updatedAt: true
-      }
-    })
+      select: {
+        id: true,
+        firstName: true,
+        lastName: true,
+        email: true,
+        passwordHash: true,
+        createdAt: true,
+        updatedAt: true,
+      },
+    });
   }
 
   findAll() {

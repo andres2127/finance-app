@@ -8,20 +8,23 @@ import { ConfigService } from '@nestjs/config';
 @Module({
   controllers: [AuthController],
   providers: [AuthService],
-  imports: [UsersModule,  JwtModule.registerAsync({
-    inject: [ConfigService],
-    useFactory: (ConfigService: ConfigService) => {
-      const expiresIn = Number(
-        ConfigService.getOrThrow<string>('JWT_ACCESS_EXPIRES_IN')
-      );
+  imports: [
+    UsersModule,
+    JwtModule.registerAsync({
+      inject: [ConfigService],
+      useFactory: (ConfigService: ConfigService) => {
+        const expiresIn = Number(
+          ConfigService.getOrThrow<string>('JWT_ACCESS_EXPIRES_IN'),
+        );
 
-      return {
-        secret: ConfigService.getOrThrow<string>('JWT_SECRET'),
-        signOptions: {
-          expiresIn: expiresIn,
-        },
-      };
-    },
-  })]
+        return {
+          secret: ConfigService.getOrThrow<string>('JWT_SECRET'),
+          signOptions: {
+            expiresIn: expiresIn,
+          },
+        };
+      },
+    }),
+  ],
 })
 export class AuthModule {}
