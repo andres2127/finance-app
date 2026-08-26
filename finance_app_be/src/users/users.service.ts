@@ -91,14 +91,39 @@ export class UsersService {
     return user;
   }
 
-  update(id: string, updateUserDto: UpdateUserDto) {
-    return {
-      message: `This action updates user ${id}`,
-      data: updateUserDto,
-    };
+  async update(id: string, updateUserDto: UpdateUserDto): Promise<User> {
+    const user = await this.findOne(id);
+    const userUpdates: Partial<User> = {};
+
+    if (updateUserDto.firstName !== undefined) {
+      userUpdates.firstName = updateUserDto.firstName.trim();
+    }
+    if (updateUserDto.lastName !== undefined) {
+      userUpdates.lastName = updateUserDto.lastName.trim();
+    }
+    if (updateUserDto.email !== undefined) {
+      const normalizedEmail = updateUserDto.email.trim().toLowerCase();
+      if (normalizedEmail !== user.email) {
+        const existingUser = await this.userRepository.findOne({
+          where: { email: normalizedEmail },
+          withDeleted: true,
+          select: {
+            id: true,
+          },
+        });
+        if (existingUser && existingUser.id !== id) {
+          throw new ConflictException('Email is already registered');
+        }
+      }
+      userUpdates.email = normalizedEmail;
+    }
+    this.userRepository.merge(user, userUpdates);
+    return this.userRepository.save(user);
   }
 
-  remove(id: string) {
-    return `This action removes user ${id}`;
+  async remove(id: string): Promise<void> {
+    const user = await this.findOne(id);
+
+    await this.userRepository.softRemove(user);
   }
 }

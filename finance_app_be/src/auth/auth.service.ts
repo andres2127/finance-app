@@ -25,7 +25,7 @@ export class AuthService {
     if (!isPasswordValid) {
       throw new UnauthorizedException('invalid credentials');
     }
-    const accessToken = await this.jwtService.sign({
+    const accessToken = this.jwtService.sign({
       sub: user.id,
       email: user.email,
     });

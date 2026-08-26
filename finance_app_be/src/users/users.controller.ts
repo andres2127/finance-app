@@ -4,15 +4,16 @@ import {
   Post,
   Body,
   Patch,
-  Param,
   Delete,
   UseGuards,
-  Request
+  HttpCode,
+  HttpStatus,
 } from '@nestjs/common';
 import { UsersService } from './users.service';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
 import { JwtAuthGuard } from 'src/auth/guards/jwt-auth.guard';
+import { ActiveUser } from 'src/auth/decorators/active-user.decorator';
 
 @Controller('users')
 export class UsersController {
@@ -25,23 +26,23 @@ export class UsersController {
 
   @UseGuards(JwtAuthGuard)
   @Get('me')
-  getProfile(@Request() request) {
-    return this.usersService.findOne(request.user.userId)
+  getProfile(@ActiveUser('userId') userId: string) {
+    return this.usersService.findOne(userId);
   }
 
-
-  @Get(':id')
-  findOne(@Param('id') id: string) {
-    return this.usersService.findOne(id);
+  @UseGuards(JwtAuthGuard)
+  @Patch('me')
+  update(
+    @ActiveUser('userId') userId: string,
+    @Body() updateUserDto: UpdateUserDto,
+  ) {
+    return this.usersService.update(userId, updateUserDto);
   }
 
-  @Patch(':id')
-  update(@Param('id') id: string, @Body() updateUserDto: UpdateUserDto) {
-    return this.usersService.update(id, updateUserDto);
-  }
-
-  @Delete(':id')
-  remove(@Param('id') id: string) {
-    return this.usersService.remove(id);
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @UseGuards(JwtAuthGuard)
+  @Delete('me')
+  remove(@ActiveUser('userId') userId: string) {
+    return this.usersService.remove(userId);
   }
 }
