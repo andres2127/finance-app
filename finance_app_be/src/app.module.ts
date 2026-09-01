@@ -27,7 +27,7 @@ import { CategoriesModule } from './categories/categories.module';
         synchronize: false,
       }),
     }),
-
+    
     UsersModule,
 
     AuthModule,
