@@ -1,33 +1,24 @@
 # Finance App API
 
-REST API for personal finance management built with NestJS, TypeORM, and PostgreSQL.
+Backend API for a personal finance application.
 
-## Stack
+## Technologies
 
-- NestJS
-- TypeScript
-- PostgreSQL
-- TypeORM
-- JWT / Passport
-- Docker
-- Decimal.js
+* NestJS
+* TypeScript
+* PostgreSQL
+* TypeORM
+* JWT
+* Docker
+* Jest
 
-## Getting Started
-
-### Requirements
-
-- Node.js LTS
-- npm
-- Docker
-- Git
-
-### Installation
+## Installation
 
 Clone the repository:
 
 ```bash
-git clone <repository-url>
-cd "Finance App"
+git clone https://github.com/andres2127/finance-app.git
+cd finance-app
 ```
 
 Start PostgreSQL:
@@ -36,10 +27,15 @@ Start PostgreSQL:
 docker compose up -d
 ```
 
-Install the backend dependencies:
+Go to the backend:
 
 ```bash
 cd finance_app_be
+```
+
+Install the dependencies:
+
+```bash
 npm install
 ```
 
@@ -55,21 +51,19 @@ On Windows PowerShell:
 Copy-Item .env.example .env
 ```
 
-Update `.env` with your local database credentials and JWT secret.
-
-Run the database migrations:
+Run the migrations:
 
 ```bash
 npm run migration:run
 ```
 
-Start the development server:
+Start the application:
 
 ```bash
 npm run start:dev
 ```
 
-The API will be available at:
+The API runs at:
 
 ```text
 http://localhost:3000
@@ -87,57 +81,131 @@ DB_PASSWORD=
 DB_DATABASE=finance_app
 
 JWT_SECRET=
+JWT_ACCESS_EXPIRES_IN=
 ```
 
-The database values must match the PostgreSQL configuration in `compose.yaml`.
+The database information must match the values in `compose.yaml`.
 
-## API
+## Endpoints
 
 ### Users
 
-| Method | Endpoint | Description |
-|---|---|---|
-| POST | `/users` | Register a user |
-| GET | `/users/me` | Get the authenticated user |
-| PATCH | `/users/me` | Update the authenticated user |
-| DELETE | `/users/me` | Soft-delete the authenticated user |
+| Method | Endpoint    | Description             |
+| ------ | ----------- | ----------------------- |
+| POST   | `/users`    | Create a user           |
+| GET    | `/users/me` | Get the current user    |
+| PATCH  | `/users/me` | Update the current user |
+| DELETE | `/users/me` | Delete the current user |
 
 ### Authentication
 
-| Method | Endpoint | Description |
-|---|---|---|
-| POST | `/auth/login` | Authenticate and obtain an access token |
+| Method | Endpoint      | Description                    |
+| ------ | ------------- | ------------------------------ |
+| POST   | `/auth/login` | Log in and get an access token |
 
 ### Accounts
 
-| Method | Endpoint | Description |
-|---|---|---|
-| POST | `/accounts` | Create an account |
-| GET | `/accounts` | List the authenticated user's accounts |
-| GET | `/accounts/:id` | Get an account |
-| PATCH | `/accounts/:id` | Update an account |
-| DELETE | `/accounts/:id` | Archive an account |
+| Method | Endpoint        | Description             |
+| ------ | --------------- | ----------------------- |
+| POST   | `/accounts`     | Create an account       |
+| GET    | `/accounts`     | Get the user's accounts |
+| GET    | `/accounts/:id` | Get an account          |
+| PATCH  | `/accounts/:id` | Update an account       |
+| DELETE | `/accounts/:id` | Archive an account      |
 
-Protected endpoints require a Bearer token:
+### Categories
+
+| Method | Endpoint          | Description              |
+| ------ | ----------------- | ------------------------ |
+| POST   | `/categories`     | Create a category        |
+| GET    | `/categories`     | Get available categories |
+| GET    | `/categories/:id` | Get a category           |
+| PATCH  | `/categories/:id` | Update a category        |
+| DELETE | `/categories/:id` | Archive a category       |
+
+Categories can be:
+
+```text
+income
+expense
+```
+
+Example:
+
+```json
+{
+  "name": "Pets",
+  "type": "expense",
+  "color": "#84A98C",
+  "icon": "paw-print"
+}
+```
+
+The application includes default categories. These categories cannot be edited or deleted by users.
+
+Personal categories can only be accessed by the user who created them.
+
+Default categories have a `code` that the frontend can use to show the name in English or Spanish.
+
+## Authentication
+
+Protected endpoints require an access token:
 
 ```text
 Authorization: Bearer <access-token>
 ```
 
-## Available Scripts
+## Scripts
+
+Start development mode:
 
 ```bash
 npm run start:dev
-npm run build
-npm run lint
+```
+
+Format the code:
+
+```bash
 npm run format
+```
+
+Run ESLint:
+
+```bash
+npm run lint
+```
+
+Build the project:
+
+```bash
+npm run build
+```
+
+Run the tests:
+
+```bash
 npm test
+```
+
+Show migrations:
+
+```bash
 npm run migration:show
+```
+
+Run migrations:
+
+```bash
 npm run migration:run
+```
+
+Revert the last migration:
+
+```bash
 npm run migration:revert
 ```
 
-Generate a migration after changing an entity:
+Generate a migration:
 
 ```bash
 npm run migration:generate -- src/database/migrations/MigrationName
@@ -145,10 +213,10 @@ npm run migration:generate -- src/database/migrations/MigrationName
 
 ## Database
 
-The project uses TypeORM migrations with schema synchronization disabled:
+The project uses TypeORM migrations.
+
+Schema synchronization is disabled:
 
 ```text
 synchronize: false
 ```
-
-Run pending migrations before starting the application.
