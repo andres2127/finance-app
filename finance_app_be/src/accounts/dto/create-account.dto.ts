@@ -8,6 +8,10 @@ import {
   MaxLength,
 } from 'class-validator';
 import { AccountType } from '../enum/account-type.enum';
+import {
+  ACCOUNT_CURRENCIES,
+  type AccountCurrency,
+} from '../enum/account-currency';
 
 export class CreateAccountDto {
   @IsString()
@@ -25,6 +29,6 @@ export class CreateAccountDto {
 
   @IsString()
   @IsOptional()
-  @IsIn(['COP', 'USD'])
-  currency?: string;
+  @IsIn(ACCOUNT_CURRENCIES)
+  currency?: AccountCurrency;
 }

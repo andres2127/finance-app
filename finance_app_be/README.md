@@ -12,6 +12,13 @@ Backend API for a personal finance application.
 * Docker
 * Jest
 
+## Architecture
+
+`src/main.ts` starts the HTTP API and applies global DTO validation.
+`src/app.module.ts` registers Users, Auth, Accounts, Categories, and
+Transactions and configures TypeORM for PostgreSQL. The TypeORM CLI uses
+`src/database/data-source.ts` to load migrations.
+
 ## Installation
 
 Clone the repository:
@@ -81,7 +88,7 @@ DB_PASSWORD=
 DB_DATABASE=finance_app
 
 JWT_SECRET=
-JWT_ACCESS_EXPIRES_IN=
+JWT_ACCESS_EXPIRES_IN=3600
 ```
 
 The database information must match the values in `compose.yaml`.
@@ -112,6 +119,9 @@ The database information must match the values in `compose.yaml`.
 | GET    | `/accounts/:id` | Get an account          |
 | PATCH  | `/accounts/:id` | Update an account       |
 | DELETE | `/accounts/:id` | Archive an account      |
+
+Each account stores one balance in one currency, either `COP` or `USD`.
+Accounts and transaction DTOs share these allowed currency values.
 
 ### Categories
 
@@ -147,7 +157,72 @@ Personal categories can only be accessed by the user who created them.
 
 Default categories have a `code` that the frontend can use to show the name in English or Spanish.
 
+### Transactions
+
+| Method | Endpoint | Behavior |
+| ------ | -------- | -------- |
+| POST | `/transactions` | Record an income or expense |
+| POST | `/transactions/transfer` | Move funds between two accounts in the same currency |
+| GET | `/transactions`, `/transactions/:id` | Placeholder responses |
+| PATCH, DELETE | `/transactions/:id` | Placeholder responses |
+
+Both POST routes require a bearer token and return `201 Created` with the
+saved transaction, including `currency`. Use account and category UUIDs in
+the requests. Send a positive numeric `amount` with up to two decimal places.
+`description` (up to 255 characters) and `transactionDate` (ISO 8601) are optional.
+
+For an income or expense, send a category of the matching type. The service
+verifies that the account belongs to the authenticated user and that the
+category is active and belongs to the user or the system. The requested
+currency must match the account currency. A mismatch returns `400` with both
+currencies, for example `This account uses COP, but the transaction uses USD`.
+The service saves the currency from the validated account and updates its
+balance in the same database transaction.
+
+```json
+{
+  "type": "income",
+  "accountId": "11111111-1111-4111-8111-111111111111",
+  "categoryId": "22222222-2222-4222-8222-222222222222",
+  "amount": 100,
+  "currency": "USD"
+}
+```
+
+For a transfer, use two distinct active accounts owned by the authenticated
+user. Both accounts must match the requested currency. A mismatch returns
+`400` identifying the account and currency. When both currencies match but
+the origin balance is too low, the response is `400` with `Insufficient funds`.
+The service locks both accounts in a fixed order and saves both balance
+updates and the transfer together. A transfer of 100 USD debits 100 USD from
+the origin and credits 100 USD to the destination.
+
+```json
+{
+  "accountId": "11111111-1111-4111-8111-111111111111",
+  "destinationAccountId": "33333333-3333-4333-8333-333333333333",
+  "amount": 100,
+  "currency": "USD"
+}
+```
+
+#### Verify in Postman
+
+1. Call `POST /auth/login` and set the returned `accessToken` as the Bearer Token.
+2. Use `GET /accounts` and `GET /categories` to obtain IDs and replace the example UUIDs.
+3. Send the JSON examples to the corresponding POST routes and check `currency`
+   in the responses. Use `GET /accounts` again to check the balances.
+4. Repeat with a different currency to check the currency error. For the
+   insufficient-funds case, keep both currencies matching and send a transfer
+   larger than the origin balance.
+
 ## Authentication
+
+For a one-hour token in local development, set `JWT_ACCESS_EXPIRES_IN=3600`
+in `finance_app_be/.env`. The current JWT configuration expects seconds.
+Stop the backend, restart it with `npm run start:dev`, and call
+`POST /auth/login` to obtain a new token. Tokens already issued keep
+their original expiration.
 
 Protected endpoints require an access token:
 
@@ -214,6 +289,29 @@ npm run migration:generate -- src/database/migrations/MigrationName
 ## Database
 
 The project uses TypeORM migrations.
+
+The transaction migrations create the `transactions` table, add the nullable
+`currency` column, and create the `transactions_with_category` view. Existing
+transactions keep `NULL` for currency because an account's current currency
+may differ from its currency at the time of the transaction.
+
+From `finance_app_be`, use `npm run migration:show` to inspect pending
+migrations and `npm run migration:run` to apply them. On Windows PowerShell,
+use `npm.cmd` in place of `npm` if PowerShell blocks `npm.ps1`.
+`npm run migration:revert` reverts the latest applied migration. Reverting
+the currency migration removes its stored values.
+
+After applying the migrations, refresh the schema in TablePlus and open
+`transactions_with_category`, or run the following query.
+
+```sql
+SELECT id, type, amount, currency, transaction_date, category_id, category_name
+FROM transactions_with_category
+ORDER BY transaction_date DESC;
+```
+
+The view reads the current category name with a `LEFT JOIN` on `category_id`.
+Transfers appear with a `NULL` category name.
 
 Schema synchronization is disabled:
 
