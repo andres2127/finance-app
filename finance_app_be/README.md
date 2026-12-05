@@ -344,6 +344,89 @@ creation. An invalid UUID, empty body, invalid amount, or extra field returns
 `400`. A missing budget or one owned by another user returns
 `404 Budget not found`.
 
+### Subscriptions
+
+| Method | Endpoint | Behavior |
+| ------ | -------- | -------- |
+| POST | `/subscriptions` | Create an active subscription |
+| GET | `/subscriptions` | List the user's subscriptions, ordered by stored next charge date |
+| PATCH | `/subscriptions/:id` | Edit the name, amount, or next charge date |
+| PATCH | `/subscriptions/:id/deactivate` | Start a pause |
+| PATCH | `/subscriptions/:id/activate` | End a pause |
+| POST | `/subscriptions/:id/charges/confirm` | Confirm a scheduled charge and record its expense |
+
+All routes require a Bearer token. To create a subscription, send `name`,
+`amount`, `currency` (`COP` or `USD`), `frequency` (`monthly` or `yearly`),
+`nextChargeDate` (`YYYY-MM-DD`), `accountId`, and `categoryId`. The amount
+must be positive with up to two decimal places. Use an active account you
+own in the same currency and an active expense category you own or that is
+provided by the system. Subscription responses include `accountName` and
+`categoryName`, and return `amount` as a decimal string.
+
+Names are unique per user after trimming and ignoring case. A duplicate
+returns `409 Subscription already exists`. The unique-index migration
+stops if it finds existing duplicates. Activation and deactivation take
+no body and preserve the stored next charge date.
+
+#### Confirm a charge in Postman
+
+Send `POST /subscriptions/:id/charges/confirm` with a Bearer token and the
+subscription UUID. Send the scheduled date of the cycle and optionally the
+UUID of a different active account you own in the same currency.
+
+```json
+{
+  "scheduledDate": "2026-02-28"
+}
+```
+
+To debit a different account for this cycle, include its UUID.
+
+```json
+{
+  "scheduledDate": "2026-02-28",
+  "accountId": "11111111-1111-4111-8111-111111111111"
+}
+```
+
+Use a date from `pendingChargeDates` and replace the example account UUID
+with yours. After confirmation, check `GET /transactions/:id` with the
+returned `transactionId` to verify the account used. Repeat the request with
+a different account UUID to verify that the original receipt is returned.
+
+The cycle must be due today or overdue in `America/Bogota`. Confirmation uses
+the subscription's category, amount, and currency to record an expense.
+The selected account is debited. If `accountId` is omitted, the subscription's
+usual account is used. Choosing another account leaves the usual account
+setting unchanged. The expense date is the confirmation time.
+A successful response returns `200 OK` with `subscriptionId`, `scheduledDate`,
+`confirmedAt`, `transactionId`, and the `accountId` that was debited. Retrying
+the same cycle returns the original receipt, even with a different account
+or after deactivation.
+
+An invalid UUID or date, a future cycle, or a cycle outside the pending
+schedule returns `400`. An insufficient balance returns
+`400 Insufficient funds`, leaving the cycle pending without trying another
+account. An unconfirmed cycle on an inactive subscription
+returns `409`. A missing or inaccessible subscription returns `404`.
+
+`GET /subscriptions` includes `pendingChargeDates` in chronological order
+and `projectedNextChargeDate` for the next unconfirmed occurrence today or
+later. The stored `nextChargeDate` remains the recurrence reference. A pause
+excludes cycles from the deactivation date up to the reactivation date,
+exclusive, using Bogotá calendar dates. Inactive subscriptions remain in
+the list with their projection and any outstanding dates from before the
+pause. For subscriptions already inactive at migration time, earlier pause
+dates are unknown, so their pre-reactivation cycles are excluded from
+pending dates.
+
+To run the charge integration suite, set
+`SUBSCRIPTION_CHARGES_TEST_DATABASE_URL` to an empty, disposable PostgreSQL
+database named `subscription_charge_test` and run
+`npm test -- --runInBand subscription-charges.postgres`. The suite applies the
+migrations to that disposable database and exercises concurrent confirmations
+and rollback when saving a receipt fails.
+
 ## Authentication
 
 For a one-hour token in local development, set `JWT_ACCESS_EXPIRES_IN=3600`

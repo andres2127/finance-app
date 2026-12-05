@@ -9,7 +9,7 @@ import { CreateTransferDto } from './dto/create-transfer.dto';
 import { UpdateTransactionDto } from './dto/update-transaction.dto';
 import { CategorySummaryQueryDto } from './dto/category-summary-query.dto';
 import { InjectDataSource } from '@nestjs/typeorm';
-import { DataSource } from 'typeorm';
+import { DataSource, EntityManager } from 'typeorm';
 import { Transaction } from './entities/transaction.entity';
 import { Account } from '../accounts/entities/account.entity';
 import { Category } from '../categories/entities/category.entity';
@@ -39,7 +39,7 @@ export interface CategorySummaryRow {
 export class TransactionsService {
   constructor(
     @InjectDataSource()
-    private readonly dataSource: DataSource ,
+    private readonly dataSource: DataSource,
   ) {}
 
   /** Records an income or expense and commits its balance change atomically. */
@@ -47,89 +47,104 @@ export class TransactionsService {
     userId: string,
     createTransactionDto: CreateTransactionDto,
   ): Promise<Transaction> {
-    return this.dataSource.transaction(async (manager) => {
-      const accountRepository = manager.getRepository(Account);
-      const categoryRepository = manager.getRepository(Category);
-      const transactionRepository = manager.getRepository(Transaction);
+    return this.dataSource.transaction((manager) =>
+      this.createWithManager(manager, userId, createTransactionDto),
+    );
+  }
 
-      const account = await accountRepository.findOne({
-        where: {
-          id: createTransactionDto.accountId,
-          userId: userId,
+  /** Posts a movement using the caller's transaction, including its balance update. */
+  async createWithManager(
+    manager: EntityManager,
+    userId: string,
+    createTransactionDto: Omit<CreateTransactionDto, 'amount'> & {
+      amount: number | Decimal;
+    },
+  ): Promise<Transaction> {
+    const accountRepository = manager.getRepository(Account);
+    const categoryRepository = manager.getRepository(Category);
+    const transactionRepository = manager.getRepository(Transaction);
+
+    const account = await accountRepository.findOne({
+      where: {
+        id: createTransactionDto.accountId,
+        userId: userId,
+        isArchived: false,
+      },
+      lock: {
+        // Serialize balance updates so concurrent movements cannot overwrite each other.
+        mode: 'pessimistic_write',
+      },
+    });
+    if (!account) {
+      throw new NotFoundException('Account not found');
+    }
+    if (account.currency !== createTransactionDto.currency) {
+      throw new BadRequestException(
+        `This account uses ${account.currency}, but the transaction uses ${createTransactionDto.currency}`,
+      );
+    }
+
+    // System categories are shared. Personal categories are scoped to the owner.
+    const category = await categoryRepository.findOne({
+      where: [
+        {
+          id: createTransactionDto.categoryId,
+          isSystem: true,
           isArchived: false,
         },
-        lock: {
-          // Serialize balance updates so concurrent movements cannot overwrite each other.
-          mode: 'pessimistic_write',
+        {
+          id: createTransactionDto.categoryId,
+          userId,
+          isSystem: false,
+          isArchived: false,
         },
-      });
-      if (!account) {
-        throw new NotFoundException('Account not found');
-      }
-      if (account.currency !== createTransactionDto.currency) {
-        throw new BadRequestException(
-          `This account uses ${account.currency}, but the transaction uses ${createTransactionDto.currency}`,
-        );
-      }
-
-      // System categories are shared. Personal categories are scoped to the owner.
-      const category = await categoryRepository.findOne({
-        where: [
-          {
-            id: createTransactionDto.categoryId,
-            isSystem: true,
-            isArchived: false,
-          },
-          {
-            id: createTransactionDto.categoryId,
-            userId,
-            isSystem: false,
-            isArchived: false,
-          },
-        ],
-      });
-      if (!category) {
-        throw new NotFoundException('Category not found');
-      }
-
-      const expectedCategoryType =
-        createTransactionDto.type === TransactionType.INCOME ? CategoryType.INCOME : CategoryType.EXPENSE;
-
-      if (category.type !== expectedCategoryType) {
-        throw new BadRequestException(
-          'Category type must match transaction type',
-        );
-      }
-
-      const amount = new Decimal(createTransactionDto.amount);
-      const currentBalance = new Decimal(account.currentBalance);
-
-      if (createTransactionDto.type === TransactionType.INCOME) {
-        account.currentBalance = currentBalance.plus(amount);
-      } else {
-        if (currentBalance.lt(amount)) {
-          throw new BadRequestException('Insufficient funds');
-        }
-        account.currentBalance = currentBalance.minus(amount);
-      }
-
-      const transaction = transactionRepository.create({
-        userId,
-        accountId: account.id,
-        categoryId: category.id,
-        type: createTransactionDto.type,
-        status: TransactionStatus.COMPLETED,
-        amount,
-        // Keep the posting currency even if the account currency changes later.
-        currency: account.currency,
-        description: createTransactionDto.description ?? null,
-        transactionDate: createTransactionDto.transactionDate ? new Date(createTransactionDto.transactionDate) : new Date(),
-        destinationAccountId: null,
-        reversedAt: null,
-      });
-      await accountRepository.save(account);
-      return transactionRepository.save(transaction);
+      ],
     });
+    if (!category) {
+      throw new NotFoundException('Category not found');
+    }
+
+    const expectedCategoryType =
+      createTransactionDto.type === TransactionType.INCOME
+        ? CategoryType.INCOME
+        : CategoryType.EXPENSE;
+
+    if (category.type !== expectedCategoryType) {
+      throw new BadRequestException(
+        'Category type must match transaction type',
+      );
+    }
+
+    const amount = new Decimal(createTransactionDto.amount);
+    const currentBalance = new Decimal(account.currentBalance);
+
+    if (createTransactionDto.type === TransactionType.INCOME) {
+      account.currentBalance = currentBalance.plus(amount);
+    } else {
+      if (currentBalance.lt(amount)) {
+        throw new BadRequestException('Insufficient funds');
+      }
+      account.currentBalance = currentBalance.minus(amount);
+    }
+
+    const transaction = transactionRepository.create({
+      userId,
+      accountId: account.id,
+      categoryId: category.id,
+      type: createTransactionDto.type,
+      status: TransactionStatus.COMPLETED,
+      amount,
+      // Keep the posting currency even if the account currency changes later.
+      currency: account.currency,
+      description: createTransactionDto.description ?? null,
+      transactionDate: createTransactionDto.transactionDate
+        ? new Date(createTransactionDto.transactionDate)
+        : new Date(),
+      destinationAccountId: null,
+      reversedAt: null,
+    });
+    await accountRepository.save(account);
+    return transactionRepository.save(transaction);
   }
 
   /** Debits and credits the same amount in a single database transaction. */
@@ -342,7 +357,7 @@ export class TransactionsService {
         accounts.set(accountId, account);
       }
 
-      const source = accounts.get(sourceId)!;
+      const source = accounts.get(sourceId);
       const destination = destinationId
         ? accounts.get(destinationId)
         : undefined;

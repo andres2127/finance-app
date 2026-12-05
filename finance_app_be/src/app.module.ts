@@ -9,6 +9,7 @@ import { AccountsModule } from './accounts/accounts.module';
 import { CategoriesModule } from './categories/categories.module';
 import { TransactionsModule } from './transactions/transactions.module';
 import { BudgetsModule } from './budgets/budgets.module';
+import { SubscriptionsModule } from './subscriptions/subscriptions.module';
 
 @Module({
   imports: [
@@ -41,6 +42,8 @@ import { BudgetsModule } from './budgets/budgets.module';
     TransactionsModule,
 
     BudgetsModule,
+
+    SubscriptionsModule,
   ],
   controllers: [AppController],
   providers: [AppService],
