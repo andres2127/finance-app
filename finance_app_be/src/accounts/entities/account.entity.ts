@@ -9,6 +9,7 @@ import {
   Index,
 } from 'typeorm';
 import { AccountType } from '../enum/account-type.enum';
+import type { AccountCurrency } from '../enum/account-currency';
 import { User } from '../../users/entities/user.entity';
 import Decimal from 'decimal.js';
 import { DecimalTransformer } from '../../common/transformers/decimal.transformers';
@@ -51,7 +52,7 @@ export class Account {
     length: 3,
     default: 'COP',
   })
-  currency!: string;
+  currency!: AccountCurrency;
 
   @Column('boolean', {
     name: 'is_archived',

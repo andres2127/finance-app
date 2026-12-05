@@ -7,6 +7,7 @@ import { UsersModule } from './users/users.module';
 import { AuthModule } from './auth/auth.module';
 import { AccountsModule } from './accounts/accounts.module';
 import { CategoriesModule } from './categories/categories.module';
+import { TransactionsModule } from './transactions/transactions.module';
 
 @Module({
   imports: [
@@ -27,7 +28,7 @@ import { CategoriesModule } from './categories/categories.module';
         synchronize: false,
       }),
     }),
-    
+
     UsersModule,
 
     AuthModule,
@@ -35,6 +36,8 @@ import { CategoriesModule } from './categories/categories.module';
     AccountsModule,
 
     CategoriesModule,
+
+    TransactionsModule,
   ],
   controllers: [AppController],
   providers: [AppService],
