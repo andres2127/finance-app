@@ -1,11 +1,13 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { CreateTransactionDto } from './dto/create-transaction.dto';
 import { CreateTransferDto } from './dto/create-transfer.dto';
 import { UpdateTransactionDto } from './dto/update-transaction.dto';
+import { CategorySummaryQueryDto } from './dto/category-summary-query.dto';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { Transaction } from './entities/transaction.entity';
@@ -14,6 +16,24 @@ import { Category } from '../categories/entities/category.entity';
 import { CategoryType } from '../categories/enum/category-type.enum';
 import { TransactionStatus, TransactionType } from './enum/transactions.enum';
 import Decimal from 'decimal.js';
+
+const categorySummaryDateFormats: Record<
+  CategorySummaryQueryDto['groupBy'],
+  string
+> = {
+  day: 'YYYY-MM-DD',
+  week: 'IYYY-"W"IW',
+  month: 'YYYY-MM',
+  year: 'YYYY',
+};
+
+export interface CategorySummaryRow {
+  period: string;
+  categoryId: string | null;
+  categoryName: string | null;
+  currency: Transaction['currency'];
+  totalAmount: string;
+}
 
 @Injectable()
 export class TransactionsService {
@@ -87,6 +107,9 @@ export class TransactionsService {
       if (createTransactionDto.type === TransactionType.INCOME) {
         account.currentBalance = currentBalance.plus(amount);
       } else {
+        if (currentBalance.lt(amount)) {
+          throw new BadRequestException('Insufficient funds');
+        }
         account.currentBalance = currentBalance.minus(amount);
       }
 
@@ -197,21 +220,174 @@ export class TransactionsService {
     });
   }
 
-  // The remaining methods are route placeholders for reads, edits, and deletion.
-  findAll() {
-    return `This action returns all transactions`;
+  async findAll(userId: string) {
+    const transactions = await this.dataSource
+      .getRepository(Transaction)
+      .createQueryBuilder('movement')
+      .leftJoinAndSelect('movement.category', 'category')
+      .where('movement.userId = :userId', { userId })
+      .orderBy('movement.transactionDate', 'DESC')
+      .addOrderBy('movement.createdAt', 'DESC')
+      .addOrderBy('movement.id', 'DESC')
+      .getMany();
+
+    return transactions.map((transaction) => this.toResponse(transaction));
   }
 
-  findOne(id: number) {
-    return `This action returns a #${id} transaction`;
+  async summarizeByCategory(
+    userId: string,
+    { from, to, groupBy }: CategorySummaryQueryDto,
+  ): Promise<CategorySummaryRow[]> {
+    if (from > to) {
+      throw new BadRequestException('from must be on or before to');
+    }
+
+    // Interpret day boundaries in Bogotá before comparing them with timestamptz.
+    return this.dataSource
+      .getRepository(Transaction)
+      .createQueryBuilder('movement')
+      .leftJoin('movement.category', 'category')
+      .select(
+        'to_char(date_trunc(:groupBy, timezone(:timeZone, movement.transactionDate)), :dateFormat)',
+        'period',
+      )
+      .addSelect('movement.categoryId', 'categoryId')
+      .addSelect('category.name', 'categoryName')
+      .addSelect('movement.currency', 'currency')
+      .addSelect('CAST(SUM(movement.amount) AS text)', 'totalAmount')
+      .where('movement.userId = :userId', { userId })
+      .andWhere('movement.type = :type', { type: TransactionType.EXPENSE })
+      .andWhere('movement.status = :status', {
+        status: TransactionStatus.COMPLETED,
+      })
+      .andWhere(
+        'movement.transactionDate >= timezone(:timeZone, CAST(CAST(:from AS date) AS timestamp))',
+        { from },
+      )
+      .andWhere(
+        'movement.transactionDate < timezone(:timeZone, CAST(CAST(:to AS date) + 1 AS timestamp))',
+        { to },
+      )
+      .setParameters({
+        groupBy,
+        timeZone: 'America/Bogota',
+        dateFormat: categorySummaryDateFormats[groupBy],
+      })
+      .groupBy('"period"')
+      .addGroupBy('movement.categoryId')
+      .addGroupBy('category.name')
+      .addGroupBy('movement.currency')
+      .orderBy('period', 'DESC')
+      .addOrderBy('movement.categoryId', 'ASC')
+      .addOrderBy('movement.currency', 'ASC', 'NULLS LAST')
+      .getRawMany<CategorySummaryRow>();
   }
 
+  async findOne(id: string, userId: string) {
+    const transaction = await this.dataSource
+      .getRepository(Transaction)
+      .createQueryBuilder('movement')
+      .leftJoinAndSelect('movement.category', 'category')
+      .where('movement.id = :id AND movement.userId = :userId', { id, userId })
+      .getOne();
+
+    if (!transaction) {
+      throw new NotFoundException('Transaction not found');
+    }
+
+    return this.toResponse(transaction);
+  }
+
+  async reverse(id: string, userId: string): Promise<Transaction> {
+    return this.dataSource.transaction(async (manager) => {
+      const transactionRepository = manager.getRepository(Transaction);
+      const accountRepository = manager.getRepository(Account);
+
+      // Check the status under the row lock so a concurrent reversal cannot post twice.
+      const movement = await transactionRepository.findOne({
+        where: { id, userId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!movement) {
+        throw new NotFoundException('Transaction not found');
+      }
+      if (movement.status === TransactionStatus.REVERSED) {
+        throw new ConflictException('Transaction already reversed');
+      }
+      if (movement.currency === null) {
+        throw new BadRequestException('Transaction currency is unknown');
+      }
+
+      const sourceId = movement.accountId;
+      const destinationId = movement.destinationAccountId;
+      const accountIds = destinationId
+        ? [sourceId, destinationId].sort()
+        : [sourceId];
+      const accounts = new Map<string, Account>();
+
+      // Match createTransfer's lock order, including when undoing its direction.
+      for (const accountId of accountIds) {
+        const account = await accountRepository.findOne({
+          where: { id: accountId, userId },
+          lock: { mode: 'pessimistic_write' },
+        });
+        if (!account) {
+          throw new NotFoundException('Account not found');
+        }
+        if (account.currency !== movement.currency) {
+          throw new BadRequestException(
+            'Account currency does not match transaction currency',
+          );
+        }
+        accounts.set(accountId, account);
+      }
+
+      const source = accounts.get(sourceId)!;
+      const destination = destinationId
+        ? accounts.get(destinationId)
+        : undefined;
+      const isIncome = movement.type === TransactionType.INCOME;
+      const debit = isIncome ? source : destination;
+      const credit = isIncome ? undefined : source;
+      const amount = new Decimal(movement.amount);
+
+      if (debit) {
+        const balance = new Decimal(debit.currentBalance);
+        if (balance.lt(amount)) {
+          throw new BadRequestException('Insufficient funds');
+        }
+        debit.currentBalance = balance.minus(amount);
+      }
+      if (credit) {
+        credit.currentBalance = new Decimal(credit.currentBalance).plus(amount);
+      }
+
+      movement.status = TransactionStatus.REVERSED;
+      movement.reversedAt = new Date();
+      await accountRepository.save([...accounts.values()]);
+      return transactionRepository.save(movement);
+    });
+  }
+
+  private toResponse(transaction: Transaction) {
+    return {
+      id: transaction.id,
+      type: transaction.type,
+      status: transaction.status,
+      amount: transaction.amount,
+      currency: transaction.currency,
+      description: transaction.description,
+      transactionDate: transaction.transactionDate,
+      accountId: transaction.accountId,
+      destinationAccountId: transaction.destinationAccountId,
+      categoryId: transaction.categoryId,
+      categoryName: transaction.category?.name ?? null,
+    };
+  }
+
+  // The remaining methods are route placeholders.
   update(id: number, updateTransactionDto: UpdateTransactionDto) {
     void updateTransactionDto;
     return `This action updates a #${id} transaction`;
-  }
-
-  remove(id: number) {
-    return `This action removes a #${id} transaction`;
   }
 }

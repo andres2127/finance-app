@@ -163,10 +163,13 @@ Default categories have a `code` that the frontend can use to show the name in E
 | ------ | -------- | -------- |
 | POST | `/transactions` | Record an income or expense |
 | POST | `/transactions/transfer` | Move funds between two accounts in the same currency |
-| GET | `/transactions`, `/transactions/:id` | Placeholder responses |
-| PATCH, DELETE | `/transactions/:id` | Placeholder responses |
+| GET | `/transactions` | List the authenticated user's transactions |
+| GET | `/transactions/:id` | Get a transaction by UUID |
+| GET | `/transactions/summary/by-category` | Summarize completed expenses by period, category, and currency |
+| POST | `/transactions/:id/reverse` | Reverse a transaction and update the affected balances |
+| PATCH | `/transactions/:id` | Placeholder response |
 
-Both POST routes require a bearer token and return `201 Created` with the
+All transaction routes require a bearer token. The creation routes return `201 Created` with the
 saved transaction, including `currency`. Use account and category UUIDs in
 the requests. Send a positive numeric `amount` with up to two decimal places.
 `description` (up to 255 characters) and `transactionDate` (ISO 8601) are optional.
@@ -178,6 +181,9 @@ currency must match the account currency. A mismatch returns `400` with both
 currencies, for example `This account uses COP, but the transaction uses USD`.
 The service saves the currency from the validated account and updates its
 balance in the same database transaction.
+An expense above the locked account's available balance returns
+`400 Insufficient funds` without saving the account or transaction.
+An expense equal to the available balance is accepted and leaves zero.
 
 ```json
 {
@@ -206,6 +212,58 @@ the origin and credits 100 USD to the destination.
 }
 ```
 
+#### List and retrieve transactions
+
+`GET /transactions` returns the authenticated user's movements ordered by
+`transactionDate`, `createdAt`, and `id`, each descending. An empty list
+returns `200 OK` with `[]`.
+
+`GET /transactions/:id` returns the same fields for one movement. An invalid
+UUID returns `400`. A missing UUID or a transaction belonging to another user
+returns `404 Transaction not found`.
+
+Both routes return `id`, `type`, `status`, `amount` (a decimal string),
+`currency`, `description`, `transactionDate`, `accountId`,
+`destinationAccountId`, `categoryId`, and `categoryName`. Transfers have
+`categoryName: null`, and historical movements may have `currency: null`.
+
+#### Reverse a transaction
+
+Send `POST /transactions/:id/reverse` with the transaction UUID and no body.
+The operation subtracts an income, credits back an expense, or debits a
+transfer's destination and credits its origin. It saves the balance changes,
+`status: "reversed"`, and `reversedAt` together and returns the updated
+movement with `200 OK`.
+
+An invalid UUID returns `400`. A missing or inaccessible movement returns
+`404`, and an already reversed movement returns `409`. The operation also
+returns `400` if the debit would exceed the available balance or the stored
+currency is unknown or differs from an affected account's current currency.
+
+#### Expense summary by category
+
+`GET /transactions/summary/by-category` requires `groupBy`, `from`, and `to`.
+Use real dates in `YYYY-MM-DD` format and pass `from` on or before `to`.
+Invalid parameters return `400`.
+
+The report uses `transactionDate` in `America/Bogota`. It includes both dates
+in the range and sums only completed expenses from the authenticated user's
+accounts. A partial period includes only expenses within the requested range.
+Weeks start on Monday and use the ISO week-numbering year.
+
+The response is an array of `period`, `categoryId`, `categoryName`, `currency`,
+and `totalAmount`. The total is a decimal string. COP, USD, and unknown
+currencies are grouped separately. Rows are ordered by period descending,
+then category ID and currency ascending with unknown currencies last.
+An empty report returns `200 OK` with `[]`.
+
+| `groupBy` | Example `period` | Example query string |
+| --------- | ---------------- | -------------------- |
+| `day` | `2026-12-04` | `?groupBy=day&from=2026-12-01&to=2026-12-04` |
+| `week` | `2026-W01` | `?groupBy=week&from=2025-12-29&to=2026-01-04` |
+| `month` | `2026-12` | `?groupBy=month&from=2026-10-01&to=2026-12-31` |
+| `year` | `2026` | `?groupBy=year&from=2025-01-01&to=2026-12-31` |
+
 #### Verify in Postman
 
 1. Call `POST /auth/login` and set the returned `accessToken` as the Bearer Token.
@@ -213,8 +271,13 @@ the origin and credits 100 USD to the destination.
 3. Send the JSON examples to the corresponding POST routes and check `currency`
    in the responses. Use `GET /accounts` again to check the balances.
 4. Repeat with a different currency to check the currency error. For the
-   insufficient-funds case, keep both currencies matching and send a transfer
-   larger than the origin balance.
+   insufficient-funds case, use matching currencies and send an expense or
+   transfer larger than the origin balance.
+5. Use `GET /transactions` to find a movement ID and confirm that the detail
+   route returns that movement. Reverse it and verify its status and the
+   affected balances. Repeating the reversal should return `409`.
+6. Run the expense summary with one of the query strings above and compare
+   the totals before and after reversing an expense in the selected range.
 
 ## Authentication
 
@@ -261,6 +324,10 @@ Run the tests:
 ```bash
 npm test
 ```
+
+To include the PostgreSQL summary tests, set
+`TRANSACTIONS_SUMMARY_TEST_DATABASE_URL` to a disposable PostgreSQL database
+before running `npm test -- --runInBand`. The tests use temporary tables.
 
 Show migrations:
 
