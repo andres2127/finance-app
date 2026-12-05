@@ -1,6 +1,9 @@
 import { Test } from '@nestjs/testing';
+import Decimal from 'decimal.js';
 import { DataSource, QueryRunner } from 'typeorm';
 import { Account } from '../accounts/entities/account.entity';
+import { BudgetsService } from '../budgets/budgets.service';
+import { Budget } from '../budgets/entities/budget.entity';
 import { Category } from '../categories/entities/category.entity';
 import { User } from '../users/entities/user.entity';
 import { Transaction } from './entities/transaction.entity';
@@ -16,6 +19,7 @@ describePostgres('Category summary in PostgreSQL', () => {
   let dataSource: DataSource;
   let runner: QueryRunner;
   let service: TransactionsService;
+  let budgetsService: BudgetsService;
 
   beforeAll(async () => {
     dataSource = new DataSource({
@@ -63,15 +67,33 @@ describePostgres('Category summary in PostgreSQL', () => {
     const module = await Test.createTestingModule({
       providers: [
         TransactionsService,
+        BudgetsService,
         {
           provide: DataSource,
           useValue: {
-            getRepository: () => runner.manager.getRepository(Transaction),
+            getRepository: (entity: typeof Budget | typeof Transaction) =>
+              entity === Budget
+                ? {
+                    find: ({
+                      where,
+                    }: {
+                      where: Pick<Budget, 'userId' | 'month'>;
+                    }) =>
+                      ['COP', 'USD'].map((currency) => ({
+                        ...where,
+                        categoryId,
+                        category: { name: 'Groceries' },
+                        currency,
+                        limitAmount: new Decimal(100),
+                      })),
+                  }
+                : runner.manager.getRepository(Transaction),
           },
         },
       ],
     }).compile();
     service = module.get(TransactionsService);
+    budgetsService = module.get(BudgetsService);
   });
 
   afterAll(async () => {
@@ -160,5 +182,40 @@ describePostgres('Category summary in PostgreSQL', () => {
     await expect(
       service.summarizeByCategory(categoryId, query),
     ).resolves.toEqual([]);
+  });
+
+  it('computes budget progress from completed monthly expenses in each currency', async () => {
+    await expect(
+      budgetsService.findAll(owner, '2026-01'),
+    ).resolves.toMatchObject([
+      {
+        currency: 'COP',
+        spentAmount: '92.2',
+        remainingAmount: '7.8',
+        isOverBudget: false,
+      },
+      {
+        currency: 'USD',
+        spentAmount: '4.56',
+        remainingAmount: '95.44',
+        isOverBudget: false,
+      },
+    ]);
+    await expect(
+      budgetsService.findAll(owner, '2025-12'),
+    ).resolves.toMatchObject([
+      { currency: 'COP', spentAmount: '91.1' },
+      { currency: 'USD', spentAmount: '0' },
+    ]);
+    await expect(
+      budgetsService.findAll(otherUser, '2026-01'),
+    ).resolves.toMatchObject([
+      {
+        currency: 'COP',
+        spentAmount: '9999999999999999.99',
+        isOverBudget: true,
+      },
+      { currency: 'USD', spentAmount: '0', isOverBudget: false },
+    ]);
   });
 });

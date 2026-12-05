@@ -15,8 +15,8 @@ Backend API for a personal finance application.
 ## Architecture
 
 `src/main.ts` starts the HTTP API and applies global DTO validation.
-`src/app.module.ts` registers Users, Auth, Accounts, Categories, and
-Transactions and configures TypeORM for PostgreSQL. The TypeORM CLI uses
+`src/app.module.ts` registers Users, Auth, Accounts, Categories,
+Transactions, and Budgets. It also configures TypeORM for PostgreSQL. The TypeORM CLI uses
 `src/database/data-source.ts` to load migrations.
 
 ## Installation
@@ -279,6 +279,71 @@ An empty report returns `200 OK` with `[]`.
 6. Run the expense summary with one of the query strings above and compare
    the totals before and after reversing an expense in the selected range.
 
+### Budgets
+
+| Method | Endpoint | Behavior |
+| ------ | -------- | -------- |
+| POST | `/budgets` | Create a monthly budget and return `201 Created` |
+| GET | `/budgets?month=YYYY-MM` | List the user's budgets and spending progress for the month |
+| PATCH | `/budgets/:id` | Update a budget's limit and return `200 OK` |
+
+All routes require a bearer token and use the authenticated user. Each
+response includes `categoryId`, `categoryName`, and a string `limitAmount`.
+
+#### Create a budget
+
+Choose an active expense category from the system or the authenticated
+user's categories. Use a valid `YYYY-MM` month, `COP` or `USD`, and a positive
+numeric `limitAmount` with at most two decimal places.
+
+```json
+{
+  "categoryId": "22222222-2222-4222-8222-222222222222",
+  "month": "2026-12",
+  "currency": "COP",
+  "limitAmount": 250000
+}
+```
+
+Creating a second budget for the same user, category, month, and currency
+returns `409 Budget already exists`. Separate COP and USD budgets are allowed.
+An invalid body returns `400`. An unavailable or ineligible expense category
+returns `404`.
+
+#### List monthly progress
+
+Pass a valid month, for example `GET /budgets?month=2026-12`. An invalid or
+missing month returns `400`. A month without budgets returns `200 OK` with `[]`.
+
+For each budget, the list includes these fields.
+
+| Field | Meaning |
+| ----- | ------- |
+| `spentAmount` | String total of completed expenses in the budget's category and currency, across the user's accounts. It is `"0"` when there are no matching expenses. |
+| `remainingAmount` | String difference between the limit and the amount spent. It can be negative. |
+| `isOverBudget` | True only when spending exceeds the limit. Spending exactly the limit leaves `"0"` remaining. |
+
+The calculation uses `transactionDate` in `America/Bogota`, from the start
+of the selected month up to the start of the next month, exclusive.
+It excludes income, transfers, reversed expenses, and movements with unknown
+currency.
+
+#### Edit the limit in Postman
+
+1. Set the Bearer Token from `POST /auth/login` and copy a budget UUID from
+   the monthly list.
+2. Send `PATCH /budgets/<uuid>` with a JSON body such as
+   `{"limitAmount": 150000}`. The response includes
+   `"limitAmount": "150000"` and the category name.
+3. Fetch the monthly list again to see the recalculated progress. Lowering the
+   limit below existing spending returns a negative `remainingAmount` and
+   `isOverBudget: true` in the list.
+
+The PATCH body accepts only `limitAmount`, with the same validation as
+creation. An invalid UUID, empty body, invalid amount, or extra field returns
+`400`. A missing budget or one owned by another user returns
+`404 Budget not found`.
+
 ## Authentication
 
 For a one-hour token in local development, set `JWT_ACCESS_EXPIRES_IN=3600`
@@ -325,7 +390,7 @@ Run the tests:
 npm test
 ```
 
-To include the PostgreSQL summary tests, set
+To include the PostgreSQL summary and budget progress tests, set
 `TRANSACTIONS_SUMMARY_TEST_DATABASE_URL` to a disposable PostgreSQL database
 before running `npm test -- --runInBand`. The tests use temporary tables.
 
@@ -356,6 +421,9 @@ npm run migration:generate -- src/database/migrations/MigrationName
 ## Database
 
 The project uses TypeORM migrations.
+
+The budget migration creates the `budgets` table and enforces uniqueness per
+user, category, month, and currency. Budget progress is calculated at read time.
 
 The transaction migrations create the `transactions` table, add the nullable
 `currency` column, and create the `transactions_with_category` view. Existing
