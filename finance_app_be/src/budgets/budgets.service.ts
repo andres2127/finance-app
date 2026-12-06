@@ -53,9 +53,12 @@ export class BudgetsService {
       });
     } catch (error) {
       if (error instanceof QueryFailedError) {
-        const driverError: { code?: string; constraint?: string } =
-          error.driverError;
+        const driverError: unknown = error.driverError;
         if (
+          driverError &&
+          typeof driverError === 'object' &&
+          'code' in driverError &&
+          'constraint' in driverError &&
           driverError.code === '23505' &&
           driverError.constraint === BUDGET_SCOPE_UNIQUE
         ) {

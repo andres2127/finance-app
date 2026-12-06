@@ -53,10 +53,12 @@ describe('Subscriptions HTTP routes', () => {
   };
   const repository = {
     create: jest.fn((value: Partial<Subscription>) => value),
-    save: jest.fn(async (value: Partial<Subscription>) => ({
-      ...value,
-      id: 'subscription',
-    })),
+    save: jest.fn((value: Partial<Subscription>) =>
+      Promise.resolve({
+        ...value,
+        id: 'subscription',
+      }),
+    ),
     find: jest.fn(),
     findOne: jest.fn(),
     update: jest.fn(),
@@ -115,20 +117,22 @@ describe('Subscriptions HTTP routes', () => {
     accounts = [account];
     categories = [category];
     findOne.mockImplementation(
-      async (
+      (
         entity: typeof Account | typeof Category,
-        { where }: { where: object | object[] },
+        {
+          where,
+        }: { where: Record<string, unknown> | Record<string, unknown>[] },
       ) => {
         const candidates = entity === Account ? accounts : categories;
         const conditions = Array.isArray(where) ? where : [where];
-        return (
+        return Promise.resolve(
           candidates.find((candidate) =>
             conditions.some((condition) =>
               Object.entries(condition).every(
                 ([key, value]) => Reflect.get(candidate, key) === value,
               ),
             ),
-          ) ?? null
+          ) ?? null,
         );
       },
     );
@@ -168,9 +172,9 @@ describe('Subscriptions HTTP routes', () => {
   it('rejects duplicate names for one user and accepts the same name for another', async () => {
     accounts = [account, { ...account, userId: otherUser }];
     const savedNames = new Set<string>();
-    repository.save.mockImplementationOnce(async (value) => {
+    repository.save.mockImplementationOnce((value) => {
       savedNames.add(`${value.userId}:${value.name?.toLowerCase()}`);
-      return { ...value, id: 'subscription' };
+      return Promise.resolve({ ...value, id: 'subscription' });
     });
     await request(app.getHttpServer())
       .post('/subscriptions')
@@ -178,17 +182,19 @@ describe('Subscriptions HTTP routes', () => {
       .expect(201);
 
     for (const name of ['Music', 'mUsIc', '  MUSIC  ', '  Music  ']) {
-      repository.save.mockImplementationOnce(async (value) => {
+      repository.save.mockImplementationOnce((value) => {
         expect(
           savedNames.has(`${value.userId}:${value.name?.toLowerCase()}`),
         ).toBe(true);
-        throw new QueryFailedError(
-          'INSERT',
-          [],
-          Object.assign(new Error('duplicate'), {
-            code: '23505',
-            constraint: SUBSCRIPTION_NAME_UNIQUE,
-          }),
+        return Promise.reject(
+          new QueryFailedError(
+            'INSERT',
+            [],
+            Object.assign(new Error('duplicate'), {
+              code: '23505',
+              constraint: SUBSCRIPTION_NAME_UNIQUE,
+            }),
+          ),
         );
       });
       const response = await request(app.getHttpServer())
@@ -200,11 +206,11 @@ describe('Subscriptions HTTP routes', () => {
       });
     }
 
-    repository.save.mockImplementationOnce(async (value) => {
+    repository.save.mockImplementationOnce((value) => {
       expect(
         savedNames.has(`${value.userId}:${value.name?.toLowerCase()}`),
       ).toBe(false);
-      return { ...value, id: 'second-subscription' };
+      return Promise.resolve({ ...value, id: 'second-subscription' });
     });
     const response = await request(app.getHttpServer())
       .post('/subscriptions')
@@ -457,17 +463,14 @@ describe('Subscriptions HTTP routes', () => {
         category,
       };
       repository.update.mockImplementation(
-        async (
-          where: Partial<Subscription>,
-          changes: Partial<Subscription>,
-        ) => {
+        (where: Partial<Subscription>, changes: Partial<Subscription>) => {
           if (subscription.isActive !== where.isActive) {
-            return { affected: 0 };
+            return Promise.resolve({ affected: 0 });
           }
           Object.assign(subscription, changes, {
             updatedAt: '2026-12-04T12:00:00.000Z',
           });
-          return { affected: 1 };
+          return Promise.resolve({ affected: 1 });
         },
       );
       repository.findOne
@@ -612,30 +615,32 @@ describe('Subscriptions HTTP routes', () => {
       { id: 'earlier', userId: owner, nextChargeDate: '2028-02-29' },
     ];
     repository.find.mockImplementation(
-      async ({
+      ({
         where,
         order,
       }: {
         where: { userId: string };
         order: { nextChargeDate: string };
       }) =>
-        rows
-          .filter((row) => row.userId === where.userId)
-          .sort((a, b) =>
-            order.nextChargeDate === 'ASC'
-              ? a.nextChargeDate.localeCompare(b.nextChargeDate)
-              : b.nextChargeDate.localeCompare(a.nextChargeDate),
-          )
-          .map((row) => ({
-            ...payload,
-            ...row,
-            account,
-            category,
-            amount: new Decimal(payload.amount),
-            charges: [],
-            pauses: [],
-            isActive: true,
-          })),
+        Promise.resolve(
+          rows
+            .filter((row) => row.userId === where.userId)
+            .sort((a, b) =>
+              order.nextChargeDate === 'ASC'
+                ? a.nextChargeDate.localeCompare(b.nextChargeDate)
+                : b.nextChargeDate.localeCompare(a.nextChargeDate),
+            )
+            .map((row) => ({
+              ...payload,
+              ...row,
+              account,
+              category,
+              amount: new Decimal(payload.amount),
+              charges: [],
+              pauses: [],
+              isActive: true,
+            })),
+        ),
     );
 
     const response = await request(app.getHttpServer())

@@ -35,7 +35,7 @@ describe('Budgets HTTP routes', () => {
     userId: owner,
   };
   const findCategory = jest.fn();
-  const summarizeByCategory = jest.fn();
+  const summarizeByCategory = jest.fn<Promise<unknown>, [string, unknown]>();
   const repository = {
     create: jest.fn((budget: Partial<Budget>) => budget),
     save: jest.fn(),
@@ -96,10 +96,12 @@ describe('Budgets HTTP routes', () => {
   });
 
   it('creates separate COP and USD budgets for the same expense category and month', async () => {
-    repository.save.mockImplementation(async (budget: Partial<Budget>) => ({
-      id: `budget-${budget.currency}`,
-      ...budget,
-    }));
+    repository.save.mockImplementation((budget: Partial<Budget>) =>
+      Promise.resolve({
+        id: `budget-${budget.currency}`,
+        ...budget,
+      }),
+    );
 
     for (const currency of ['COP', 'USD']) {
       await request(app.getHttpServer())
@@ -136,34 +138,40 @@ describe('Budgets HTTP routes', () => {
   });
 
   it('returns the same category details when creating and listing a budget', async () => {
-    repository.save.mockImplementationOnce(async (budget: Partial<Budget>) => {
+    repository.save.mockImplementationOnce((budget: Partial<Budget>) => {
       const saved = { ...budget, id: 'budget' };
       repository.find.mockResolvedValueOnce([
         { ...saved, category: expenseCategory },
       ]);
-      return saved;
+      return Promise.resolve(saved);
     });
 
     const created = await request(app.getHttpServer())
       .post('/budgets')
       .send(payload)
       .expect(201);
+    const createdBudget: unknown = created.body;
+    if (!createdBudget || typeof createdBudget !== 'object') {
+      throw new Error('Expected a budget response object');
+    }
     const listed = await request(app.getHttpServer())
       .get('/budgets')
       .query({ month: payload.month })
       .expect(200, [
         {
-          ...created.body,
+          ...createdBudget,
           spentAmount: '0',
           remainingAmount: '100.25',
           isOverBudget: false,
         },
       ]);
 
-    expect(listed.body[0]).toMatchObject({
-      categoryId,
-      categoryName: expenseCategory.name,
-    });
+    expect(listed.body).toMatchObject([
+      {
+        categoryId,
+        categoryName: expenseCategory.name,
+      },
+    ]);
   });
 
   it.each([
@@ -188,14 +196,16 @@ describe('Budgets HTTP routes', () => {
         .query({ month: payload.month })
         .expect(200);
 
-      expect(response.body[0]).toMatchObject({
-        categoryId,
-        categoryName: expenseCategory.name,
-        limitAmount: '100.25',
-        spentAmount: spent === '25.10' ? '25.1' : spent,
-        remainingAmount: remaining,
-        isOverBudget: over,
-      });
+      expect(response.body).toMatchObject([
+        {
+          categoryId,
+          categoryName: expenseCategory.name,
+          limitAmount: '100.25',
+          spentAmount: spent === '25.10' ? '25.1' : spent,
+          remainingAmount: remaining,
+          isOverBudget: over,
+        },
+      ]);
       expect(summarizeByCategory).toHaveBeenCalledTimes(1);
       expect(summarizeByCategory).toHaveBeenCalledWith(owner, {
         groupBy: 'month',
@@ -254,17 +264,16 @@ describe('Budgets HTTP routes', () => {
     async (override) => {
       const category = { ...expenseCategory, ...override };
       findCategory.mockImplementationOnce(
-        async (
-          _entity: typeof Category,
-          { where }: { where: Partial<Category>[] },
-        ) =>
-          where.some((criteria) =>
-            Object.entries(criteria).every(
-              ([key, value]) => category[key as keyof Category] === value,
-            ),
-          )
-            ? category
-            : null,
+        (_entity: typeof Category, { where }: { where: Partial<Category>[] }) =>
+          Promise.resolve(
+            where.some((criteria) =>
+              Object.entries(criteria).every(
+                ([key, value]) => category[key as keyof Category] === value,
+              ),
+            )
+              ? category
+              : null,
+          ),
       );
 
       await request(app.getHttpServer())
@@ -282,12 +291,14 @@ describe('Budgets HTTP routes', () => {
       { id: 'previous', userId: owner, month: '2026-11' },
     ];
     repository.find.mockImplementation(
-      async ({ where }: { where: Pick<Budget, 'userId' | 'month'> }) =>
-        rows
-          .filter(
-            (row) => row.userId === where.userId && row.month === where.month,
-          )
-          .map((row) => ({ ...payload, ...row, category: expenseCategory })),
+      ({ where }: { where: Pick<Budget, 'userId' | 'month'> }) =>
+        Promise.resolve(
+          rows
+            .filter(
+              (row) => row.userId === where.userId && row.month === where.month,
+            )
+            .map((row) => ({ ...payload, ...row, category: expenseCategory })),
+        ),
     );
 
     for (const [userId, id] of [
@@ -375,9 +386,10 @@ describe('Budgets HTTP routes', () => {
         where: { id, userId: owner },
         relations: { category: true },
       });
+      const updatedAt: unknown = expect.any(Date);
       expect(repository.update).toHaveBeenCalledWith(
         { id, userId: owner },
-        { limitAmount: new Decimal('150.5'), updatedAt: expect.any(Date) },
+        { limitAmount: new Decimal('150.5'), updatedAt },
       );
     });
 
@@ -406,8 +418,10 @@ describe('Budgets HTTP routes', () => {
 
     it('returns the same 404 for a missing or foreign budget', async () => {
       repository.findOne.mockImplementation(
-        async ({ where }: { where: Pick<Budget, 'id' | 'userId'> }) =>
-          where.id === id && where.userId === owner ? budget : null,
+        ({ where }: { where: Pick<Budget, 'id' | 'userId'> }) =>
+          Promise.resolve(
+            where.id === id && where.userId === owner ? budget : null,
+          ),
       );
       const missing = await request(app.getHttpServer())
         .patch('/budgets/33333333-3333-4333-8333-333333333333')
@@ -428,12 +442,12 @@ describe('Budgets HTTP routes', () => {
       let stored = { ...budget };
       repository.findOne.mockResolvedValueOnce(stored);
       repository.update.mockImplementationOnce(
-        async (_scope: unknown, changes: Partial<typeof budget>) => {
+        (_scope: unknown, changes: Partial<typeof budget>) => {
           stored = { ...stored, ...changes };
-          return { affected: 1 };
+          return Promise.resolve({ affected: 1 });
         },
       );
-      repository.find.mockImplementationOnce(async () => [stored]);
+      repository.find.mockImplementationOnce(() => Promise.resolve([stored]));
       summarizeByCategory.mockResolvedValueOnce([
         { categoryId, currency: 'COP', totalAmount: '80.25' },
       ]);
@@ -447,13 +461,15 @@ describe('Budgets HTTP routes', () => {
         .get('/budgets')
         .query({ month: budget.month })
         .expect(200);
-      expect(listed.body[0]).toMatchObject({
-        id,
-        limitAmount: '50',
-        spentAmount: '80.25',
-        remainingAmount: '-30.25',
-        isOverBudget: true,
-      });
+      expect(listed.body).toMatchObject([
+        {
+          id,
+          limitAmount: '50',
+          spentAmount: '80.25',
+          remainingAmount: '-30.25',
+          isOverBudget: true,
+        },
+      ]);
     });
   });
 

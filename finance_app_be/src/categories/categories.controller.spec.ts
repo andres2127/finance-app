@@ -3,8 +3,7 @@ import { CategoriesService } from './categories.service';
 import { CategoryType } from './enum/category-type.enum';
 
 const USER_ID = '11111111-1111-4111-8111-111111111111';
-const CATEGORY_ID =
-  '22222222-2222-4222-8222-222222222222';
+const CATEGORY_ID = '22222222-2222-4222-8222-222222222222';
 
 describe('CategoriesController', () => {
   let controller: CategoriesController;
@@ -41,10 +40,7 @@ describe('CategoriesController', () => {
 
     await controller.create(USER_ID, dto);
 
-    expect(service.create).toHaveBeenCalledWith(
-      USER_ID,
-      dto,
-    );
+    expect(service.create).toHaveBeenCalledWith(USER_ID, dto);
   });
 
   it('lists categories for the authenticated user', async () => {
@@ -60,10 +56,7 @@ describe('CategoriesController', () => {
 
     await controller.findOne(USER_ID, CATEGORY_ID);
 
-    expect(service.findOne).toHaveBeenCalledWith(
-      USER_ID,
-      CATEGORY_ID,
-    );
+    expect(service.findOne).toHaveBeenCalledWith(USER_ID, CATEGORY_ID);
   });
 
   it('updates a category using the correct argument order', async () => {
@@ -73,17 +66,9 @@ describe('CategoriesController', () => {
 
     service.update.mockResolvedValue({});
 
-    await controller.update(
-      USER_ID,
-      CATEGORY_ID,
-      dto,
-    );
+    await controller.update(USER_ID, CATEGORY_ID, dto);
 
-    expect(service.update).toHaveBeenCalledWith(
-      USER_ID,
-      CATEGORY_ID,
-      dto,
-    );
+    expect(service.update).toHaveBeenCalledWith(USER_ID, CATEGORY_ID, dto);
   });
 
   it('archives a category using the correct argument order', async () => {
@@ -91,9 +76,6 @@ describe('CategoriesController', () => {
 
     await controller.remove(USER_ID, CATEGORY_ID);
 
-    expect(service.remove).toHaveBeenCalledWith(
-      USER_ID,
-      CATEGORY_ID,
-    );
+    expect(service.remove).toHaveBeenCalledWith(USER_ID, CATEGORY_ID);
   });
 });
