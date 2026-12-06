@@ -5,7 +5,7 @@ export class UniqueSubscriptionNamesPerUser1790476158650 implements MigrationInt
 
   async up(queryRunner: QueryRunner): Promise<void> {
     // Stop before creating the index if existing names conflict.
-    const duplicates: { hasDuplicates: boolean }[] = await queryRunner.query(`
+    const duplicates: unknown = await queryRunner.query(`
       SELECT EXISTS (
         SELECT 1
         FROM "subscriptions"
@@ -13,7 +13,15 @@ export class UniqueSubscriptionNamesPerUser1790476158650 implements MigrationInt
         HAVING COUNT(*) > 1
       ) AS "hasDuplicates"
     `);
-    if (duplicates[0]?.hasDuplicates) {
+    const first: unknown = Array.isArray(duplicates)
+      ? duplicates[0]
+      : undefined;
+    if (
+      first &&
+      typeof first === 'object' &&
+      'hasDuplicates' in first &&
+      first.hasDuplicates
+    ) {
       throw new Error(
         'Duplicate subscription names exist for the same user. Resolve them before creating the unique index.',
       );

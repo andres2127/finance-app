@@ -15,7 +15,9 @@ describe('TransactionsService', () => {
   const categoryRepository = { findOne: jest.fn() };
   const listQuery = {
     leftJoinAndSelect: jest.fn().mockReturnThis(),
-    where: jest.fn().mockReturnThis(),
+    where: jest
+      .fn<void, [string, { userId: string; id?: string }]>()
+      .mockReturnThis(),
     orderBy: jest.fn().mockReturnThis(),
     addOrderBy: jest.fn().mockReturnThis(),
     getMany: jest.fn(),
@@ -96,12 +98,13 @@ describe('TransactionsService', () => {
         transactionRepository.findOne.mockResolvedValueOnce(original);
         accountRepository.findOne.mockResolvedValueOnce(source);
 
+        const reversalDate: unknown = expect.any(Date);
         await expect(
           service.reverse(movementId, userId),
         ).resolves.toMatchObject({
           id: movementId,
           status: TransactionStatus.REVERSED,
-          reversedAt: expect.any(Date),
+          reversedAt: reversalDate,
         });
         expect(transactionRepository.findOne).toHaveBeenCalledWith({
           where: { id: movementId, userId },
@@ -198,7 +201,12 @@ describe('TransactionsService', () => {
       ],
     ] as const)(
       'rejects %s reversals with currency %s on %s when %s',
-      async (type, currency, accountCurrency, message) => {
+      async (
+        type: TransactionType,
+        currency: 'USD' | null,
+        accountCurrency: string,
+        message: string,
+      ) => {
         const original = movement(type, currency);
         const source = {
           currency: type === TransactionType.TRANSFER ? 'USD' : accountCurrency,
@@ -285,8 +293,7 @@ describe('TransactionsService', () => {
 
     it('returns the same 404 for a missing ID and another user’s transaction', async () => {
       const missingId = '22222222-2222-4222-8222-222222222222';
-      listQuery.getOne.mockImplementationOnce(async () => null);
-      listQuery.getOne.mockImplementationOnce(async () => null);
+      listQuery.getOne.mockResolvedValueOnce(null).mockResolvedValueOnce(null);
 
       await expect(service.findOne(missingId, owner)).rejects.toThrow(
         new NotFoundException('Transaction not found'),
@@ -363,7 +370,7 @@ describe('TransactionsService', () => {
     ];
     // Simulate the database applying the bound user ID for each query.
     listQuery.getMany.mockImplementation(() => {
-      const [, parameters] = listQuery.where.mock.lastCall!;
+      const [, parameters] = listQuery.where.mock.lastCall;
       return Promise.resolve(
         rows.filter((row) => row.userId === parameters.userId),
       );
@@ -423,7 +430,9 @@ describe('TransactionsService', () => {
     } as const;
 
     beforeEach(() => {
-      categoryRepository.findOne.mockResolvedValue({ type: CategoryType.EXPENSE });
+      categoryRepository.findOne.mockResolvedValue({
+        type: CategoryType.EXPENSE,
+      });
     });
 
     it('rejects an expense above the available balance without writes', async () => {
@@ -446,20 +455,23 @@ describe('TransactionsService', () => {
     it.each([
       ['100.25', '0'],
       ['100.26', '0.01'],
-    ])('posts the expense from %s and leaves %s', async (balance, remaining) => {
-      const account = {
-        id: 'source',
-        currency: 'USD',
-        currentBalance: new Decimal(balance),
-      };
-      accountRepository.findOne.mockResolvedValue(account);
+    ])(
+      'posts the expense from %s and leaves %s',
+      async (balance, remaining) => {
+        const account = {
+          id: 'source',
+          currency: 'USD',
+          currentBalance: new Decimal(balance),
+        };
+        accountRepository.findOne.mockResolvedValue(account);
 
-      const movement = await service.create('user', expense);
+        const movement = await service.create('user', expense);
 
-      expect(account.currentBalance.toString()).toBe(remaining);
-      expect(accountRepository.save).toHaveBeenCalledWith(account);
-      expect(transactionRepository.save).toHaveBeenCalledWith(movement);
-    });
+        expect(account.currentBalance.toString()).toBe(remaining);
+        expect(accountRepository.save).toHaveBeenCalledWith(account);
+        expect(transactionRepository.save).toHaveBeenCalledWith(movement);
+      },
+    );
   });
 
   it('rejects USD income on a COP account before making any writes', async () => {

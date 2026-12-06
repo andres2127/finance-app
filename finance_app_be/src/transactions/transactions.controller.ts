@@ -28,7 +28,8 @@ export class TransactionsController {
   @Post()
   create(
     @ActiveUser('userId') userId: string,
-    @Body() createTransactionDto: CreateTransactionDto) {
+    @Body() createTransactionDto: CreateTransactionDto,
+  ) {
     return this.transactionsService.create(userId, createTransactionDto);
   }
 

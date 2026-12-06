@@ -17,12 +17,9 @@ interface RepositoryMock {
 }
 
 const USER_ID = '11111111-1111-4111-8111-111111111111';
-const CATEGORY_ID =
-  '22222222-2222-4222-8222-222222222222';
+const CATEGORY_ID = '22222222-2222-4222-8222-222222222222';
 
-function createCategory(
-  values: Partial<Category> = {},
-): Category {
+function createCategory(values: Partial<Category> = {}): Category {
   return {
     id: CATEGORY_ID,
     code: null,
@@ -93,9 +90,7 @@ describe('CategoriesService', () => {
   });
 
   it('rejects a duplicated category', async () => {
-    repository.findOne.mockResolvedValue(
-      createCategory(),
-    );
+    repository.findOne.mockResolvedValue(createCategory());
 
     await expect(
       service.create(USER_ID, {
@@ -130,9 +125,9 @@ describe('CategoriesService', () => {
   it('throws NotFoundException for an inaccessible category', async () => {
     repository.findOne.mockResolvedValue(null);
 
-    await expect(
-      service.findOne(USER_ID, CATEGORY_ID),
-    ).rejects.toBeInstanceOf(NotFoundException);
+    await expect(service.findOne(USER_ID, CATEGORY_ID)).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
   });
 
   it('does not update a system category', async () => {
@@ -161,18 +156,14 @@ describe('CategoriesService', () => {
       .mockResolvedValueOnce(category)
       .mockResolvedValueOnce(null);
 
-    repository.save.mockImplementation(
-      async (value: Category) => value,
+    repository.save.mockImplementation((value: Category) =>
+      Promise.resolve(value),
     );
 
-    const result = await service.update(
-      USER_ID,
-      CATEGORY_ID,
-      {
-        name: 'Pet Income',
-        type: CategoryType.INCOME,
-      },
-    );
+    const result = await service.update(USER_ID, CATEGORY_ID, {
+      name: 'Pet Income',
+      type: CategoryType.INCOME,
+    });
 
     expect(result.name).toBe('Pet Income');
     expect(result.type).toBe(CategoryType.INCOME);

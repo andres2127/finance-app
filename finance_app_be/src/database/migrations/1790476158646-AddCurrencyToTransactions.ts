@@ -1,8 +1,6 @@
 import { MigrationInterface, QueryRunner } from 'typeorm';
 
-export class AddCurrencyToTransactions1790476158646
-  implements MigrationInterface
-{
+export class AddCurrencyToTransactions1790476158646 implements MigrationInterface {
   name = 'AddCurrencyToTransactions1790476158646';
 
   public async up(queryRunner: QueryRunner): Promise<void> {
@@ -13,6 +11,8 @@ export class AddCurrencyToTransactions1790476158646
   }
 
   public async down(queryRunner: QueryRunner): Promise<void> {
-    await queryRunner.query('ALTER TABLE "transactions" DROP COLUMN "currency"');
+    await queryRunner.query(
+      'ALTER TABLE "transactions" DROP COLUMN "currency"',
+    );
   }
 }

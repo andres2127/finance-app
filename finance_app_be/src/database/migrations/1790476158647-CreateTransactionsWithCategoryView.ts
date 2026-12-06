@@ -1,8 +1,6 @@
 import { MigrationInterface, QueryRunner } from 'typeorm';
 
-export class CreateTransactionsWithCategoryView1790476158647
-  implements MigrationInterface
-{
+export class CreateTransactionsWithCategoryView1790476158647 implements MigrationInterface {
   name = 'CreateTransactionsWithCategoryView1790476158647';
 
   public async up(queryRunner: QueryRunner): Promise<void> {
